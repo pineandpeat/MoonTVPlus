@@ -1243,50 +1243,6 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   const categoryContainerRef = useRef<HTMLDivElement>(null);
   const buttonRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
-  // 添加鼠标悬停状态管理
-  const [isCategoryHovered, setIsCategoryHovered] = useState(false);
-
-  // 阻止页面竖向滚动
-  const preventPageScroll = useCallback((e: WheelEvent) => {
-    if (isCategoryHovered) {
-      e.preventDefault();
-    }
-  }, [isCategoryHovered]);
-
-  // 处理滚轮事件，实现横向滚动
-  const handleWheel = useCallback((e: WheelEvent) => {
-    if (isCategoryHovered && categoryContainerRef.current) {
-      e.preventDefault(); // 阻止默认的竖向滚动
-
-      const container = categoryContainerRef.current;
-      const scrollAmount = e.deltaY * 2; // 调整滚动速度
-
-      // 根据滚轮方向进行横向滚动
-      container.scrollBy({
-        left: scrollAmount,
-        behavior: 'smooth'
-      });
-    }
-  }, [isCategoryHovered]);
-
-  // 添加全局wheel事件监听器
-  useEffect(() => {
-    if (isCategoryHovered) {
-      // 鼠标悬停时阻止页面滚动
-      document.addEventListener('wheel', preventPageScroll, { passive: false });
-      document.addEventListener('wheel', handleWheel, { passive: false });
-    } else {
-      // 鼠标离开时恢复页面滚动
-      document.removeEventListener('wheel', preventPageScroll);
-      document.removeEventListener('wheel', handleWheel);
-    }
-
-    return () => {
-      document.removeEventListener('wheel', preventPageScroll);
-      document.removeEventListener('wheel', handleWheel);
-    };
-  }, [isCategoryHovered, preventPageScroll, handleWheel]);
-
   // 当分页切换时，将激活的分页标签滚动到视口中间
   useEffect(() => {
     const btn = buttonRefs.current[displayPage];
@@ -1483,13 +1439,16 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   }, [showEpisodeMenu]);
 
   return (
-    <div className='md:ml-2 px-4 py-0 h-full rounded-xl bg-black/10 dark:bg-white/5 flex flex-col border border-white/0 dark:border-white/30 overflow-hidden'>
+    <div
+      data-episode-tab={activeTab}
+      className='md:ml-2 px-4 py-0 h-full rounded-xl bg-black/10 dark:bg-white/5 flex flex-col border border-white/0 dark:border-white/30 overflow-hidden'
+    >
       {/* 主要的 Tab 切换 - 无缝融入设计 */}
-      <div className='flex mb-1 -mx-6 flex-shrink-0'>
+      <div className='flex mb-1 -mx-4 flex-shrink-0'>
         {/* 选集选项卡 */}
         <div
           onClick={() => !isRoomMember && setActiveTab('episodes')}
-          className={`flex-1 py-3 px-6 text-center transition-all duration-200 font-medium relative
+          className={`flex-1 py-3 px-1 whitespace-nowrap text-center transition-all duration-200 font-medium relative
             ${isRoomMember ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}
             ${activeTab === 'episodes'
               ? 'text-green-600 dark:text-green-400'
@@ -1504,7 +1463,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
         {/* 换源选项卡 */}
         <div
           onClick={() => !isRoomMember && handleSourceTabClick()}
-          className={`flex-1 py-3 px-6 text-center transition-all duration-200 font-medium relative
+          className={`flex-1 py-3 px-1 whitespace-nowrap text-center transition-all duration-200 font-medium relative
             ${isRoomMember ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}
             ${activeTab === 'sources'
               ? 'text-green-600 dark:text-green-400'
@@ -1519,7 +1478,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
         {/* 弹幕选项卡 */}
         <div
           onClick={() => setActiveTab('danmaku')}
-          className={`flex-1 py-3 px-6 text-center cursor-pointer transition-all duration-200 font-medium
+          className={`flex-1 py-3 px-1 whitespace-nowrap text-center cursor-pointer transition-all duration-200 font-medium
             ${activeTab === 'danmaku'
               ? 'text-green-600 dark:text-green-400'
               : inactiveTabClass
@@ -1552,8 +1511,6 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
             <div
               className='flex-1 overflow-x-auto'
               ref={categoryContainerRef}
-              onMouseEnter={() => setIsCategoryHovered(true)}
-              onMouseLeave={() => setIsCategoryHovered(false)}
             >
               <div className='flex gap-2 min-w-max'>
                 {categories.map((label, idx) => {
@@ -1671,7 +1628,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
 
           {/* 集数列表（列表视图）/ 网格 */}
           {episodeViewMode === 'list' ? (
-            <div className='flex flex-col gap-2 overflow-y-auto flex-1 content-start pb-4'>
+            <div className='episode-list flex flex-col gap-2 overflow-y-auto flex-1 content-start pb-4'>
               {(() => {
                 const episodes = descending
                   ? [...currentEpisodeGroup.episodes].reverse()
@@ -1700,7 +1657,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
               })()}
             </div>
           ) : (
-            <div className='flex flex-wrap gap-3 overflow-y-auto flex-1 content-start pb-4'>
+            <div className='episode-list flex flex-wrap gap-3 overflow-y-auto flex-1 content-start pb-4'>
               {(() => {
                 const episodes = descending
                   ? [...currentEpisodeGroup.episodes].reverse()

@@ -131,6 +131,7 @@ import {
 } from '@/lib/hls-ad-filter.client';
 import { useEnableAIComments } from '@/hooks/useEnableAIComments';
 import { useEnableComments } from '@/hooks/useEnableComments';
+import { enterNativeVideoFullscreen, usePlayerFullscreen } from '@/hooks/usePlayerFullscreen';
 import { useWatchRoomContextSafe } from '@/components/WatchRoomProvider';
 import {
   getRoomRemotePlaybackRate,
@@ -490,28 +491,12 @@ function PlayPageClient() {
 
   // 网页全屏状态 - 控制导航栏的显示隐藏
   const [isWebFullscreen, setIsWebFullscreen] = useState(false);
-  // 原生全屏状态
-  const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
-
-  // 监听浏览器原生全屏事件
-  useEffect(() => {
-    const handleFullscreenChange = () => {
-      const isFullscreen = !!document.fullscreenElement;
-      setIsNativeFullscreen(isFullscreen);
-    };
-
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-    document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
-    document.addEventListener('mozfullscreenchange', handleFullscreenChange);
-    document.addEventListener('MSFullscreenChange', handleFullscreenChange);
-
-    return () => {
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
-      document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
-      document.removeEventListener('mozfullscreenchange', handleFullscreenChange);
-      document.removeEventListener('MSFullscreenChange', handleFullscreenChange);
-    };
-  }, []);
+  const {
+    frameRef,
+    immersive,
+    toggle: toggleImmersive,
+    exit: exitImmersive,
+  } = usePlayerFullscreen();
 
   // 组件卸载时清理定时器
   useEffect(() => {
@@ -2603,30 +2588,11 @@ function PlayPageClient() {
   // 换集重建播放器前记住网页全屏状态，新播放器 ready 后恢复
   const restoreWebFullscreenOnReadyRef = useRef(false);
 
-  // iOS PWA 自绘全屏：见 globals.css 的 .ios-pwa-immersive。
-  // 容器（artRef 的父级）是 JSX 里的固定节点，跨换集重建不换，所以类名能留着不丢全屏。
-  const isImmersiveFullscreen = () =>
-    !!artRef.current?.parentElement?.classList.contains('ios-pwa-immersive');
-  const enterImmersiveFullscreen = () => {
-    const wrap = artRef.current?.parentElement;
-    if (!wrap) return;
-    wrap.classList.add('ios-pwa-immersive');
-    document.body.style.overflow = 'hidden';
-    // 尺寸变了，催播放器重算（弹幕画布、Anime4K 画布都依赖 resize）
-    window.dispatchEvent(new Event('resize'));
-  };
-  const exitImmersiveFullscreen = () => {
-    artRef.current?.parentElement?.classList.remove('ios-pwa-immersive');
-    document.body.style.removeProperty('overflow');
-    window.dispatchEvent(new Event('resize'));
-  };
-  // 卸载兜底：用户在全屏里直接返回时，把 body 滚动锁和类名清掉
+  // 播放失败蒙层会挡住全屏按钮，先恢复页面，让用户能返回或换源。
   useEffect(() => {
-    return () => {
-      artRef.current?.parentElement?.classList.remove('ios-pwa-immersive');
-      document.body.style.removeProperty('overflow');
-    };
-  }, []);
+    if (videoError) exitImmersive();
+  }, [videoError, exitImmersive]);
+
   const activeHarmonyHlsPlaybackModeRef =
     useRef<HarmonyHlsPlaybackMode | null>(null);
   const activeNetdiskHlsPlaybackModeRef =
@@ -8055,7 +8021,7 @@ function PlayPageClient() {
       // 方法2：检测 iPad（iOS 13+ 桌面模式）
       // 条件：UA 包含 Mac + 支持触摸 + 不是 Windows/Linux
       const isMacUA = ua.includes('Mac OS X');
-      const hasTouch = 'ontouchend' in document;
+      const hasTouch = navigator.maxTouchPoints > 1 || 'ontouchend' in document;
       const isNotWindows = !ua.includes('Windows');
       const isNotLinux = !ua.includes('Linux');
 
@@ -8067,6 +8033,21 @@ function PlayPageClient() {
       console.log('[设备检测] 非 iOS 设备:', { ua, hasTouch });
       return false;
     })();
+
+    const isPWA = isIOS && (
+      window.matchMedia('(display-mode: standalone)').matches ||
+      window.matchMedia('(display-mode: fullscreen)').matches ||
+      (window.navigator as Navigator & { standalone?: boolean }).standalone === true
+    );
+
+    const openSystemPlayer = () => {
+      const player = artPlayerRef.current;
+      if (!player?.video) return;
+      player.setting.show = false;
+      void enterNativeVideoFullscreen(player.video).catch(() => {
+        player.notice.show = '系统全屏暂不可用，请先播放视频或使用网页全屏';
+      });
+    };
 
     // 辅助函数：检测代理 URL 是否需要显式声明 m3u8 类型
     // Artplayer 通过 URL 扩展名自动检测类型，但代理 URL（如 /api/proxy-m3u8?url=...）没有 .m3u8 扩展名
@@ -8354,7 +8335,7 @@ function PlayPageClient() {
           playbackRate: !playSync.shouldDisableControls,
           aspectRatio: false,
           fullscreen: !isIOS,  // iOS 禁用原生全屏按钮，避免触发系统播放器
-          fullscreenWeb: true,  // 保留网页全屏按钮（所有平台）
+          fullscreenWeb: !isIOS,  // iOS 统一使用下方的全屏按钮
           ...(shouldUseNativeInitialSubtitle ? {
             subtitle: {
               url: defaultSubtitle!.url,
@@ -8377,7 +8358,7 @@ function PlayPageClient() {
           hotkey: false,
           // 观影室房员禁用长按加速（会临时改变倍速）
           fastForward: !playSync.shouldDisableControls,
-          autoOrientation: true,
+          autoOrientation: !isIOS,
           lock: true,
           ...(videoQualities.length > 0 ? {
             quality: videoQualities.map((q, index) => ({
@@ -8716,6 +8697,11 @@ function PlayPageClient() {
               '<img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI1MCIgaGVpZ2h0PSI1MCIgdmlld0JveD0iMCAwIDUwIDUwIj48cGF0aCBkPSJNMjUuMjUxIDYuNDYxYy0xMC4zMTggMC0xOC42ODMgOC4zNjUtMTguNjgzIDE4LjY4M2g0LjA2OGMwLTguMDcgNi41NDUtMTQuNjE1IDE0LjYxNS0xNC42MTVWNi40NjF6IiBmaWxsPSIjMDA5Njg4Ij48YW5pbWF0ZVRyYW5zZm9ybSBhdHRyaWJ1dGVOYW1lPSJ0cmFuc2Zvcm0iIGF0dHJpYnV0ZVR5cGU9IlhNTCIgZHVyPSIxcyIgZnJvbT0iMCAyNSAyNSIgcmVwZWF0Q291bnQ9ImluZGVmaW5pdGUiIHRvPSIzNjAgMjUgMjUiIHR5cGU9InJvdGF0ZSIvPjwvcGF0aD48L3N2Zz4=">',
           },
           settings: [
+            ...(isPWA ? [{
+              html: '系统全屏',
+              tooltip: '不显示弹幕',
+              onClick: openSystemPlayer,
+            }] : []),
             {
               html: '去广告',
               icon: '<text x="50%" y="50%" font-size="20" font-weight="bold" text-anchor="middle" dominant-baseline="middle" fill="#ffffff">AD</text>',
@@ -9257,8 +9243,11 @@ function PlayPageClient() {
                 color: '#fff',
               },
               mounted: function ($el: HTMLElement) {
-                // 添加 CSS 样式：横屏和竖屏都显示
+                $el.setAttribute('aria-label', '切换全屏');
+                // 换集会反复挂载按钮，弹窗样式只需要一份。
+                if (document.getElementById('ios-fullscreen-styles')) return;
                 const style = document.createElement('style');
+                style.id = 'ios-fullscreen-styles';
                 style.textContent = `
                 /* iOS 自定义全屏按钮在所有方向都显示 */
                 .ios-portrait-fullscreen {
@@ -9449,48 +9438,13 @@ function PlayPageClient() {
               click: function () {
                 if (!artPlayerRef.current) return;
 
-                // 检测是否在 PWA 模式下
-                const isPWA = window.matchMedia('(display-mode: standalone)').matches ||
-                  window.matchMedia('(display-mode: fullscreen)').matches ||
-                  (window.navigator as any).standalone === true;
-
-                // 检查是否已经在原生全屏状态
-                const isInNativeFullscreen = !!(document.fullscreenElement || (document as any).webkitFullscreenElement);
-
-                // 如果已经在原生全屏状态，退出原生全屏
-                if (isInNativeFullscreen) {
-                  const exitFullscreen = (document as any).exitFullscreen ||
-                    (document as any).webkitExitFullscreen ||
-                    (document as any).mozCancelFullScreen ||
-                    (document as any).msExitFullscreen;
-                  if (exitFullscreen) {
-                    try {
-                      const result = exitFullscreen.call(document);
-                      if (result && typeof result.catch === 'function') {
-                        result.catch((err: Error) => console.error('退出全屏失败:', err));
-                      }
-                    } catch (err) {
-                      console.error('退出全屏失败:', err);
-                    }
-                  }
+                if (isPWA) {
+                  toggleImmersive();
                   return;
                 }
 
-                // 如果已经在网页全屏状态，退出网页全屏
                 if (artPlayerRef.current.fullscreenWeb) {
                   artPlayerRef.current.fullscreenWeb = false;
-                  return;
-                }
-
-                // PWA 下自绘全屏：iPhone 上 requestFullscreen 对普通元素无效；
-                // 原来这里调 $container.webkitEnterFullscreen() 是死代码（div 没这方法），
-                // 恒为假 → 永远退化成 fullscreenWeb → 竖屏不转、画面缩在中间。
-                if (isPWA) {
-                  if (isImmersiveFullscreen()) {
-                    exitImmersiveFullscreen();
-                  } else {
-                    enterImmersiveFullscreen();
-                  }
                   return;
                 }
 
@@ -9563,7 +9517,7 @@ function PlayPageClient() {
                       <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2"/>
                       <path d="M12 16v-4m0-4h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
                     </svg>
-                    <span>将网站添加到主屏幕（PWA）后，网页全屏可以完全全屏</span>
+                    <span>从主屏幕打开时，可在播放器设置中选择「系统全屏」</span>
                   </div>
                 </div>
               `;
@@ -9590,15 +9544,7 @@ function PlayPageClient() {
                         artPlayerRef.current.fullscreenWeb = true;
                       }
                     } else if (action === 'native') {
-                      // 原生全屏（尝试使用浏览器的全屏 API）
-                      if (artPlayerRef.current && artPlayerRef.current.template.$video) {
-                        const videoElement = artPlayerRef.current.template.$video;
-                        if (videoElement.requestFullscreen) {
-                          videoElement.requestFullscreen();
-                        } else if ((videoElement as any).webkitEnterFullscreen) {
-                          (videoElement as any).webkitEnterFullscreen();
-                        }
-                      }
+                      openSystemPlayer();
                     }
 
                     // 关闭对话框
@@ -9815,47 +9761,6 @@ function PlayPageClient() {
             // 清理函数
             artPlayerRef.current.on('destroy', () => {
               observer.disconnect();
-            });
-          }
-
-          // iOS 设备：监听屏幕方向变化，自动调整全屏状态
-          if (isIOS && artPlayerRef.current) {
-            const handleOrientationChange = () => {
-              if (!artPlayerRef.current) return;
-
-              // 获取当前屏幕方向
-              const isLandscape = window.matchMedia('(orientation: landscape)').matches;
-              const isPortrait = window.matchMedia('(orientation: portrait)').matches;
-
-              console.log('[iOS] 屏幕方向变化:', {
-                isLandscape,
-                isPortrait,
-                fullscreenWeb: artPlayerRef.current.fullscreenWeb
-              });
-
-              // 如果在网页全屏状态下旋转到横屏，切换到正常全屏
-              if (artPlayerRef.current.fullscreenWeb && isLandscape) {
-                console.log('[iOS] 横屏模式：从网页全屏切换到正常全屏');
-                // 先退出网页全屏
-                artPlayerRef.current.fullscreenWeb = false;
-                // 延迟一下再进入正常全屏，确保布局已更新
-                setTimeout(() => {
-                  if (artPlayerRef.current) {
-                    artPlayerRef.current.fullscreenWeb = true;
-                  }
-                }, 100);
-              }
-            };
-
-            // 监听屏幕方向变化
-            window.addEventListener('orientationchange', handleOrientationChange);
-            // 也监听 resize 事件（某些设备上更可靠）
-            window.addEventListener('resize', handleOrientationChange);
-
-            // 清理函数
-            artPlayerRef.current.on('destroy', () => {
-              window.removeEventListener('orientationchange', handleOrientationChange);
-              window.removeEventListener('resize', handleOrientationChange);
             });
           }
 
@@ -11163,7 +11068,7 @@ function PlayPageClient() {
 
   if (loading) {
     return (
-      <PageLayout activePath='/play' hideNavigation={isWebFullscreen}>
+      <PageLayout activePath='/play' hideNavigation={isWebFullscreen || immersive}>
         {/* fixed 铺满视口：main 在移动端有 3rem 顶距和底部安全区，
             用 min-h-screen 会把内容整体压到视口中心偏下 */}
         <div className='mtv-load-overlay fixed inset-0 flex items-center justify-center pointer-events-none'>
@@ -11264,7 +11169,7 @@ function PlayPageClient() {
 
   if (error) {
     return (
-      <PageLayout activePath='/play' hideNavigation={isWebFullscreen}>
+      <PageLayout activePath='/play' hideNavigation={isWebFullscreen || immersive}>
         <div className='flex min-h-screen w-full items-center justify-center overflow-x-hidden bg-transparent px-4 py-6'>
           <div className='flex w-full flex-col items-center'>
             <div className='w-full max-w-md text-center'>
@@ -11396,7 +11301,7 @@ function PlayPageClient() {
 
 
   return (
-    <PageLayout activePath='/play' hideNavigation={isWebFullscreen}>
+    <PageLayout activePath='/play' hideNavigation={isWebFullscreen || immersive}>
       {/* TMDB背景图 */}
       {tmdbBackdrop && (
         <div
@@ -11547,7 +11452,7 @@ function PlayPageClient() {
         </div>
       )}
 
-      <div className='relative z-10 flex flex-col gap-3 py-4 px-5 lg:px-[3rem] 2xl:px-20'>
+      <div className='play-content relative z-10 flex flex-col gap-3 py-4 px-5 lg:px-[3rem] 2xl:px-20'>
         {/* 第一行：影片标题 */}
         <div className='py-1'>
           <h1 className={`text-xl font-semibold flex items-center gap-2 flex-wrap ${tmdbBackdrop ? 'text-white' : 'text-gray-900 dark:text-gray-100'}`}>
@@ -11624,18 +11529,21 @@ function PlayPageClient() {
           </div>
 
           <div
-            className={`grid gap-4 lg:h-[500px] xl:h-[650px] 2xl:h-[750px] transition-all duration-300 ease-in-out ${isEpisodeSelectorCollapsed
+            className={`play-layout grid gap-4 lg:h-[500px] xl:h-[650px] 2xl:h-[750px] transition-all duration-300 ease-in-out ${isEpisodeSelectorCollapsed
               ? 'grid-cols-1'
               : 'grid-cols-1 md:grid-cols-4'
               }`}
           >
             {/* 播放器 */}
             <div
-              className={`transition-all duration-300 ease-in-out rounded-xl border border-white/0 dark:border-white/30 flex flex-col ${isEpisodeSelectorCollapsed ? 'col-span-1' : 'md:col-span-3'
+              className={`play-column transition-all duration-300 ease-in-out rounded-xl border border-white/0 dark:border-white/30 flex flex-col ${isEpisodeSelectorCollapsed ? 'col-span-1' : 'md:col-span-3'
                 }`}
             >
               {/* 播放器容器 */}
-              <div className='relative w-full h-[300px] lg:flex-1 lg:min-h-0'>
+              <div
+                ref={frameRef}
+                className={`play-frame relative w-full h-[300px] lg:flex-1 lg:min-h-0 ${immersive ? 'ios-pwa-immersive' : ''}`}
+              >
                 <div
                   ref={artRef}
                   className='bg-black w-full h-full rounded-xl overflow-hidden shadow-lg'
@@ -12400,7 +12308,7 @@ function PlayPageClient() {
 
             {/* 选集和换源 - 在移动端始终显示，在 lg 及以上可折叠 */}
             <div
-              className={`relative z-10 h-[350px] lg:h-full md:overflow-hidden transition-all duration-300 ease-in-out ${isEpisodeSelectorCollapsed
+              className={`play-selector relative z-10 h-[350px] lg:h-full md:overflow-hidden transition-all duration-300 ease-in-out ${isEpisodeSelectorCollapsed
                 ? 'md:col-span-1 lg:hidden lg:opacity-0 lg:scale-95'
                 : 'md:col-span-1 lg:opacity-100 lg:scale-100'
                 }`}
@@ -12650,7 +12558,7 @@ function PlayPageClient() {
                   {/* 剧情简介 */}
                   {(doubanCardSubtitle || netdiskTMDBMeta?.desc || correctedDesc || detail?.desc) && (
                     <div
-                      className={`mt-0 text-base leading-relaxed opacity-90 overflow-y-auto pr-2 flex-1 min-h-0 scrollbar-hide ${tmdbBackdrop ? 'text-white' : ''}`}
+                      className={`play-description mt-0 text-base leading-relaxed opacity-90 overflow-y-auto pr-2 flex-1 min-h-0 scrollbar-hide ${tmdbBackdrop ? 'text-white' : ''}`}
                       style={{ whiteSpace: 'pre-line' }}
                     >
                       {/* card_subtitle 在前，desc 在后 */}

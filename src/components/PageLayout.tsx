@@ -62,7 +62,12 @@ const PageLayout = ({ children, activePath = '/', hideNavigation = false }: Page
 
   return (
     <VersionCheckProvider>
-      <div className='relative w-full min-h-screen overflow-hidden'>
+      <div
+        data-touch-page={
+          activePath === '/' || activePath === '/play' ? activePath : undefined
+        }
+        className='relative w-full min-h-screen overflow-hidden md:pt-[var(--safe-top)]'
+      >
         {shouldShowSharedBackground && backgroundImage && (
           <>
             <div
@@ -88,7 +93,7 @@ const PageLayout = ({ children, activePath = '/', hideNavigation = false }: Page
           )}
 
           {/* 主内容区域 */}
-          <div className='relative min-w-0 flex-1 transition-all duration-300'>
+          <div className='page-content relative min-w-0 flex-1 transition-all duration-300'>
             {/* 桌面端左上角返回按钮 */}
             {!hideNavigation && ['/play', '/live'].includes(activePath) && (
               <div className='absolute top-3 left-1 z-20 hidden md:flex'>
@@ -107,7 +112,7 @@ const PageLayout = ({ children, activePath = '/', hideNavigation = false }: Page
 
             {/* 主内容 */}
             <main
-              className='flex-1 md:min-h-0 mb-14 md:mb-0 md:mt-0 mt-[calc(3rem+var(--safe-top))]'
+              className='page-main flex-1 md:min-h-0 mb-14 md:mb-0 md:mt-0 mt-[calc(3rem+var(--safe-top))]'
               style={{
                 paddingBottom: 'calc(3.5rem + env(safe-area-inset-bottom))',
               }}

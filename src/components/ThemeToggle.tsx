@@ -13,6 +13,7 @@ export function ThemeToggle() {
   const pathname = usePathname();
 
   const setThemeColor = (theme?: string) => {
+    if (document.documentElement.classList.contains('player-immersive')) return;
     const meta = document.querySelector('meta[name="theme-color"]');
     if (!meta) {
       const meta = document.createElement('meta');

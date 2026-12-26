@@ -207,15 +207,116 @@ div[data-media-provider] video {
   background-color: #000 !important; /* 其余区域填充为黑色 */
 }
 
-/* iOS PWA 自绘全屏：把这套类加到播放器容器上，直接钉满视口、铺黑底。
-   iPhone 上普通元素用不了 Fullscreen API（只有 <video> 能原生全屏），
-   ArtPlayer 的 fullscreenWeb 又不会转屏、画面还缩在中间，所以这里不借浏览器全屏，
-   只把容器撑满，画面本身交给 object-fit: contain 居中。
-   代价：竖屏放横片就是"整宽一条 + 上下黑边"——这是几何，不会转屏。 */
+/* 主屏幕应用：平板也要避开状态栏。主页和播放页只让文档负责上下滚动，
+   避免 iOS 在 body、选集列表和视口之间来回切换滚动目标。 */
+[data-sidebar] {
+  padding-top: var(--safe-top);
+  height: 100dvh;
+}
+
+@media (any-pointer: coarse) {
+  html:has([data-touch-page]),
+  html:has([data-touch-page]) body {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+    overscroll-behavior-y: auto;
+  }
+
+  [data-touch-page] {
+    overflow: clip;
+  }
+
+  [data-touch-page] .page-main {
+    margin-bottom: 0;
+  }
+
+  .play-content .play-layout {
+    height: auto;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .play-layout > .play-column,
+  .play-layout > .play-selector {
+    min-width: 0;
+    grid-column: 1 / -1;
+  }
+
+  .play-frame:not(.ios-pwa-immersive) {
+    flex: none;
+    height: auto;
+    aspect-ratio: 16 / 9;
+  }
+
+  .play-layout > .play-selector {
+    height: min(460px, 75dvh);
+  }
+
+  .play-selector [data-episode-tab] {
+    margin-left: 0;
+  }
+
+  .play-layout > .play-selector:has([data-episode-tab='episodes']),
+  .play-selector [data-episode-tab='episodes'] {
+    height: auto;
+  }
+
+  .play-selector .episode-list,
+  .play-content .play-description {
+    flex: none;
+    overflow: visible;
+  }
+}
+
+@media (any-pointer: coarse) and (min-width: 768px) {
+  [data-touch-page] [data-sidebar],
+  [data-touch-page] .sidebar-offset {
+    min-width: calc(4rem + env(safe-area-inset-left));
+    max-width: calc(13rem + env(safe-area-inset-left));
+  }
+
+  [data-touch-page] [data-sidebar] {
+    padding-left: env(safe-area-inset-left);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  [data-touch-page] .page-content {
+    margin-right: env(safe-area-inset-right);
+  }
+
+  /* 在状态栏下方保留空间，标题随页面滚动时不会压到时间、电池图标上。 */
+  html:not(.player-immersive) [data-touch-page]::before {
+    content: '';
+    position: fixed;
+    inset: 0 0 auto;
+    height: var(--safe-top);
+    pointer-events: none;
+    z-index: 40;
+    backdrop-filter: blur(18px);
+  }
+
+  [data-touch-page] .play-content {
+    padding-inline: 1.5rem;
+  }
+
+  .play-content > :first-child {
+    padding-inline: 1.5rem 5rem;
+  }
+}
+
+/* 系统全屏和网页全屏共用同一个容器。锁定仅跟随播放器生命周期，
+   不覆盖弹窗、菜单等组件设置的行内 overflow。 */
+html.player-immersive,
+html.player-immersive body {
+  overflow: hidden !important;
+  overscroll-behavior: none;
+  background: #000 !important;
+}
+
 .ios-pwa-immersive {
   position: fixed !important;
   inset: 0 !important;
-  width: 100vw !important;
+  width: 100% !important;
   height: 100vh !important;
   height: 100dvh !important;
   z-index: 9999 !important;
@@ -225,6 +326,21 @@ div[data-media-provider] video {
 .ios-pwa-immersive,
 .ios-pwa-immersive > * {
   border-radius: 0 !important;
+}
+
+.ios-pwa-immersive .art-video-player .art-bottom {
+  padding-inline: calc(var(--art-padding) + env(safe-area-inset-left))
+    calc(var(--art-padding) + env(safe-area-inset-right));
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.ios-pwa-immersive .art-video-player .art-layer-lock {
+  left: calc(var(--art-padding) + env(safe-area-inset-left));
+}
+
+.ios-pwa-immersive .art-video-player .art-settings {
+  right: calc(var(--art-padding) + env(safe-area-inset-right));
+  bottom: calc(var(--art-control-height) + env(safe-area-inset-bottom));
 }
 
 /* 隐藏移动端竖屏时的 pip 按钮 */
