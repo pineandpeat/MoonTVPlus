@@ -310,7 +310,7 @@ function PlayPageClient() {
   const enableComments = useEnableComments();
   const enableAIComments = useEnableAIComments();
   const { addDownloadTask } = useDownload();
-  const { siteName } = useSite();
+  const { siteName, tmdbEnabled } = useSite();
 
   // 获取 Proxy M3U8 Token
   const proxyToken = typeof window !== 'undefined' ? process.env.NEXT_PUBLIC_PROXY_M3U8_TOKEN || '' : '';
@@ -1605,7 +1605,7 @@ function PlayPageClient() {
   // 获取TMDB背景图
   useEffect(() => {
     const fetchTMDBBackdrop = async () => {
-      if (isDirectPlay) {
+      if (isDirectPlay || !tmdbEnabled) {
         setTmdbBackdrop(null);
         setTmdbEpisodeNames([]);
         setResolvedTmdbIdStr(null);
@@ -1782,7 +1782,7 @@ function PlayPageClient() {
     };
 
     fetchTMDBBackdrop();
-  }, [videoTitle, videoDoubanId, isDirectPlay]);
+  }, [videoTitle, videoDoubanId, isDirectPlay, tmdbEnabled]);
 
   // 复用背景请求解析出的 tmdbId，拉取该剧集当前季的分集名称（懒加载，按需触发）
   const loadTmdbEpisodeNames = useCallback(

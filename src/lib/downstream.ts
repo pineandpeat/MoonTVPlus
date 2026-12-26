@@ -6,6 +6,10 @@ import { getCachedSearchPage, setCachedSearchPage } from '@/lib/search-cache';
 import { SearchResult } from '@/lib/types';
 import { cleanHtmlTags } from '@/lib/utils';
 
+function isPlaylistUrl(value: string): boolean {
+  return /\.m3u8$/i.test(value.split('?', 1)[0]);
+}
+
 interface ApiSearchItem {
   vod_id: string | number;
   vod_name: string;
@@ -88,7 +92,7 @@ async function searchWithCache(
             const episode_title_url = title_url.split('$');
             if (
               episode_title_url.length === 2 &&
-              episode_title_url[1].endsWith('.m3u8')
+              isPlaylistUrl(episode_title_url[1])
             ) {
               matchTitles.push(episode_title_url[0]);
               matchEpisodes.push(episode_title_url[1]);
@@ -151,7 +155,8 @@ export async function searchFromApi(
 
     // 使用新的缓存搜索函数处理第一页
     const firstPageResult = await searchWithCache(apiSite, query, 1, apiUrl, 8000);
-    const results = firstPageResult.results;
+    // 第一页由分页缓存持有。追加其它页之前先复制，避免每次命中缓存都多出重复影片。
+    const results = firstPageResult.results.slice();
     const pageCountFromFirst = firstPageResult.pageCount;
 
     const config = await getConfig();
@@ -254,7 +259,7 @@ export async function getDetailFromApi(
         const episode_title_url = title_url.split('$');
         if (
           episode_title_url.length === 2 &&
-          episode_title_url[1].endsWith('.m3u8')
+          isPlaylistUrl(episode_title_url[1])
         ) {
           matchTitles.push(episode_title_url[0]);
           matchEpisodes.push(episode_title_url[1]);
@@ -339,7 +344,7 @@ export async function getDetailFromApiV2(
         const episodeTitleUrl = titleUrl.split('$');
         if (
           episodeTitleUrl.length === 2 &&
-          episodeTitleUrl[1].endsWith('.m3u8')
+          isPlaylistUrl(episodeTitleUrl[1])
         ) {
           matchTitles.push(episodeTitleUrl[0]);
           matchEpisodes.push(episodeTitleUrl[1]);

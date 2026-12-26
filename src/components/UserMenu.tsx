@@ -4209,7 +4209,7 @@ export const UserMenu: React.FC = () => {
                         </button>
                       </div>
                       <p className='text-xs text-gray-500 dark:text-gray-400 italic'>
-                        注：此设置仅对换源面板测速生效，优选播放源时仍使用4秒超时
+                        注：此设置仅对换源面板测速生效，自动优选时每条线路的媒体测速上限为 6 秒
                       </p>
                     </div>
                   )}

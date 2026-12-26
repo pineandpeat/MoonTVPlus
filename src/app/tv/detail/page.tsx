@@ -24,6 +24,7 @@ import {
   useState,
 } from 'react';
 
+import { useSite } from '@/components/SiteProvider';
 import { deleteFavorite, isFavorited, saveFavorite } from '@/lib/db.client';
 import {
   fetchTVDetailMetadata,
@@ -189,6 +190,7 @@ function SourceArtwork({
 }
 
 function TVDetailClient() {
+  const { tmdbEnabled } = useSite();
   const router = useRouter();
   const searchParams = useSearchParams();
   const [detail, setDetail] = useState<SearchResult | null>(null);
@@ -285,13 +287,14 @@ function TVDetailClient() {
     let alive = true;
     setMetadata(null);
     setFailedArtwork([]);
+    if (!tmdbEnabled) return;
     fetchTVDetailMetadata(metadataTitle).then((result) => {
       if (alive) setMetadata(result);
     });
     return () => {
       alive = false;
     };
-  }, [metadataTitle]);
+  }, [metadataTitle, tmdbEnabled]);
 
   const rankedSources = useMemo(
     () => sortSourcesByTests(sources, sourceTests),

@@ -6,6 +6,7 @@ import { useEnableComments } from '@/hooks/useEnableComments';
 import { useRecommendationDataSource } from '@/hooks/useRecommendationDataSource';
 
 import ScrollableRow from '@/components/ScrollableRow';
+import { useSite } from '@/components/SiteProvider';
 import VideoCard from '@/components/VideoCard';
 
 import {
@@ -35,6 +36,7 @@ export default function SmartRecommendations({
   const [recommendations, setRecommendations] = useState<Recommendation[]>([]);
   const [loading, setLoading] = useState(false);
 
+  const { tmdbEnabled } = useSite();
   const enableComments = useEnableComments();
   const recommendationDataSource = useRecommendationDataSource();
 
@@ -68,7 +70,7 @@ export default function SmartRecommendations({
   }, [recommendationDataSource, enableComments, doubanId]);
 
   const fetchTMDBRecommendations = useCallback(async () => {
-    if (!videoTitle) return;
+    if (!videoTitle || !tmdbEnabled) return;
 
     try {
       console.log('正在获取TMDB推荐');
@@ -127,7 +129,7 @@ export default function SmartRecommendations({
     } finally {
       setLoading(false);
     }
-  }, [videoTitle]);
+  }, [videoTitle, tmdbEnabled]);
 
   const fetchDoubanRecommendations = useCallback(async () => {
     if (!doubanId) return;
