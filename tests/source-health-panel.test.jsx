@@ -1,3 +1,4 @@
+/* eslint-env jest */
 import { fireEvent, render, screen } from '@testing-library/react';
 
 import SourceHealthPanel from '@/components/SourceHealthPanel';

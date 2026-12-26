@@ -1,4 +1,5 @@
 /** @jest-environment node */
+/* eslint-env jest */
 import './web-globals';
 import { NextRequest } from 'next/server';
 import { GET as search } from '@/app/api/search/route';
@@ -77,7 +78,7 @@ beforeEach(() => {
   global.fetch = jest.fn(async (url) =>
     url.startsWith(a.api) ? { ok: false, status: 503 } : ok
   );
-  jest.spyOn(console, 'log').mockImplementation(() => {});
+  jest.spyOn(console, 'log').mockImplementation(() => undefined);
 });
 afterEach(() => {
   global.fetch = originalFetch;
@@ -161,4 +162,40 @@ test('private-only, no authorized sources and empty admin all finish exactly onc
   getConfig.mockResolvedValue({ SourceConfig: [], SiteConfig: {} });
   expect((await events(check, '空'))[0].totalSources).toBe(0);
   expect(global.fetch).not.toHaveBeenCalled();
+});
+
+test('special searches and JSON results stay inside the authorized subset', async () => {
+  const site = {
+    ...b,
+    key: 'authorized-special',
+    api: 'https://special.invalid/only',
+  };
+  getAvailableApiSites.mockResolvedValue([site]);
+  const eventsOnly = await events(stream, '特别&special=1');
+  expect(eventsOnly[0].totalSources).toBe(1);
+  expect(eventsOnly[1].source).toBe(site.key);
+  const res = await search(req('另一个特别&special=1'));
+  expect((await res.json()).results.map((r) => r.source)).toEqual([site.key]);
+  expect(getAvailableApiSites).toHaveBeenLastCalledWith('owner', true);
+  expect(global.fetch.mock.calls.every(([u]) => u.startsWith(site.api))).toBe(
+    true
+  );
+});
+
+test('manual validation bypasses the pause but never polls manually disabled sources', async () => {
+  getAuthInfoFromCookie.mockReturnValue({ username: 'manager' });
+  db.getUserInfoV2.mockResolvedValue({ role: 'admin', banned: false });
+  const items = await events(check, '管理员复测');
+  expect(items[0].totalSources).toBe(2);
+  expect(items.map((e) => e.source)).not.toContain(excluded.key);
+  expect(
+    global.fetch.mock.calls.some(([u]) => u.startsWith(excluded.api))
+  ).toBe(false);
+  const issue = items.find((e) => e.source === a.key);
+  expect(issue).toMatchObject({
+    status: 'invalid',
+    reason: 'http',
+    httpStatus: 503,
+  });
+  expect(JSON.stringify(items)).not.toContain('secret');
 });

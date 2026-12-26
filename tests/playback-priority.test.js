@@ -1,3 +1,4 @@
+/* eslint-env jest */
 import {
   rankByRecentPlayback,
   rememberProbes,
@@ -78,7 +79,7 @@ test('a deadline bounds all hung probes, ignored cancellations never look like r
     sites,
     (_, signal) => {
       signals.push(signal);
-      return new Promise(() => {});
+      return new Promise(() => undefined);
     },
     () => false
   );

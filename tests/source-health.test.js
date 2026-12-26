@@ -1,4 +1,5 @@
 /** @jest-environment node */
+/* eslint-env jest */
 import { createSourceHealth } from '@/lib/source-health';
 import { getUpstashRedisClient } from '@/lib/upstash.db';
 
@@ -130,7 +131,7 @@ test('another failed trial produces a longer pause, then stale failures expire',
 test('slow storage times out without blocking source selection', async () => {
   jest.useFakeTimers('modern');
   try {
-    redis.get.mockReturnValue(new Promise(() => {}));
+    redis.get.mockReturnValue(new Promise(() => undefined));
     const pending = createSourceHealth([a, b], t);
     for (let i = 0; i < 6; i++) await Promise.resolve();
     jest.advanceTimersByTime(751);
