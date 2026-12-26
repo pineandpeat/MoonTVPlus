@@ -1,200 +1,91 @@
-/* eslint-disable @typescript-eslint/no-explicit-any,no-console */
+import { type NextRequest, NextResponse } from 'next/server';
 
-import { NextRequest, NextResponse } from 'next/server';
-
-import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
-import { API_CONFIG } from '@/lib/config';
-import { parseJsonLosslessIntegers } from '@/lib/json';
+import { createSourceHealth } from '@/lib/source-health';
+import { probeSource } from '@/lib/source-probe';
+
+import { checkSourceAdmin } from '../access';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
-  const authInfo = getAuthInfoFromCookie(request);
-  if (!authInfo || !authInfo.username) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const denied = await checkSourceAdmin(request);
+  if (denied) return denied;
+  const keyword = new URL(request.url).searchParams.get('q')?.trim();
+  if (!keyword) {
+    return NextResponse.json({ error: '搜索关键词不能为空' }, { status: 400 });
   }
 
-  const { searchParams } = new URL(request.url);
-  const searchKeyword = searchParams.get('q');
+  // 手动检测始终发出新请求，暂避中的源也能提前恢复。手动禁用的源保持原样。
+  const sites = (await getConfig()).SourceConfig.filter(
+    (site) => !site.disabled
+  );
+  const health = await createSourceHealth(sites);
+  const stop = new AbortController();
+  const abort = () => stop.abort();
+  if (request.signal.aborted) abort();
+  else request.signal.addEventListener('abort', abort, { once: true });
 
-  if (!searchKeyword) {
-    return new Response(
-      JSON.stringify({ error: '搜索关键词不能为空' }),
-      {
-        status: 400,
-        headers: {
-          'Content-Type': 'application/json',
-        },
-      }
-    );
-  }
-
-  const config = await getConfig();
-  const apiSites = config.SourceConfig;
-
-  // 共享状态
-  let streamClosed = false;
-
-  // 创建可读流
   const stream = new ReadableStream({
     async start(controller) {
       const encoder = new TextEncoder();
-
-      // 辅助函数：安全地向控制器写入数据
-      const safeEnqueue = (data: Uint8Array) => {
-        try {
-          if (streamClosed || (!controller.desiredSize && controller.desiredSize !== 0)) {
-            return false;
-          }
-          controller.enqueue(data);
-          return true;
-        } catch (error) {
-          console.warn('Failed to enqueue data:', error);
-          streamClosed = true;
-          return false;
+      function send(event: Record<string, unknown>) {
+        if (!stop.signal.aborted) {
+          controller.enqueue(
+            encoder.encode('data: ' + JSON.stringify(event) + '\n\n')
+          );
         }
-      };
-
-      // 发送开始事件
-      const startEvent = `data: ${JSON.stringify({
-        type: 'start',
-        totalSources: apiSites.length
-      })}\n\n`;
-
-      if (!safeEnqueue(encoder.encode(startEvent))) {
-        return;
       }
-
-      // 记录已完成的源数量
-      let completedSources = 0;
-
-      // 为每个源创建验证 Promise
-      const validationPromises = apiSites.map(async (site) => {
-        try {
-          // 构建搜索URL，只获取第一页
-          const searchUrl = `${site.api}?ac=videolist&wd=${encodeURIComponent(searchKeyword)}`;
-
-          // 设置超时控制
-          const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 10000);
-
-          try {
-            const response = await fetch(searchUrl, {
-              headers: API_CONFIG.search.headers,
-              signal: controller.signal,
-            });
-
-            clearTimeout(timeoutId);
-
-            if (!response.ok) {
-              throw new Error(`HTTP ${response.status}`);
-            }
-
-            const data = parseJsonLosslessIntegers<any>(await response.text());
-
-            // 检查结果是否有效
-            let status: 'valid' | 'no_results' | 'invalid';
-            if (
-              data &&
-              data.list &&
-              Array.isArray(data.list) &&
-              data.list.length > 0
-            ) {
-              // 检查是否有标题包含搜索词的结果
-              const validResults = data.list.filter((item: any) => {
-                const title = item.vod_name || '';
-                return title.toLowerCase().includes(searchKeyword.toLowerCase());
-              });
-
-              if (validResults.length > 0) {
-                status = 'valid';
-              } else {
-                status = 'no_results';
-              }
-            } else {
-              status = 'no_results';
-            }
-
-            // 发送该源的验证结果
+      try {
+        send({ type: 'start', totalSources: sites.length });
+        let completedSources = 0;
+        await Promise.all(
+          sites.map(async (site) => {
+            const result = await probeSource(site, keyword, 1, stop.signal);
+            if (result.kind === 'cancelled') return;
+            health.observe(site, result.sample);
+            const valid =
+              result.kind === 'success' &&
+              result.list.some((item) =>
+                item.vod_name.toLowerCase().includes(keyword.toLowerCase())
+              );
             completedSources++;
-
-            if (!streamClosed) {
-              const sourceEvent = `data: ${JSON.stringify({
-                type: 'source_result',
-                source: site.key,
-                status
-              })}\n\n`;
-
-              if (!safeEnqueue(encoder.encode(sourceEvent))) {
-                streamClosed = true;
-                return;
-              }
-            }
-
-          } finally {
-            clearTimeout(timeoutId);
-          }
-
-        } catch (error) {
-          console.warn(`验证失败 ${site.name}:`, error);
-
-          // 发送源错误事件
-          completedSources++;
-
-          if (!streamClosed) {
-            const errorEvent = `data: ${JSON.stringify({
-              type: 'source_error',
+            send({
+              type:
+                result.kind === 'failure' ? 'source_error' : 'source_result',
               source: site.key,
-              status: 'invalid'
-            })}\n\n`;
-
-            if (!safeEnqueue(encoder.encode(errorEvent))) {
-              streamClosed = true;
-              return;
-            }
-          }
+              status:
+                result.kind === 'failure'
+                  ? 'invalid'
+                  : valid
+                  ? 'valid'
+                  : 'no_results',
+              reason: result.sample.outcome,
+              elapsedMs: result.sample.elapsedMs,
+              httpStatus: result.sample.status,
+            });
+          })
+        );
+        if (!stop.signal.aborted) {
+          const saved = await health.commit();
+          send({
+            type: 'complete',
+            completedSources,
+            healthSaved: saved === true,
+          });
         }
-
-        // 检查是否所有源都已完成
-        if (completedSources === apiSites.length) {
-          if (!streamClosed) {
-            // 发送最终完成事件
-            const completeEvent = `data: ${JSON.stringify({
-              type: 'complete',
-              completedSources
-            })}\n\n`;
-
-            if (safeEnqueue(encoder.encode(completeEvent))) {
-              try {
-                controller.close();
-              } catch (error) {
-                console.warn('Failed to close controller:', error);
-              }
-            }
-          }
-        }
-      });
-
-      // 等待所有验证完成
-      await Promise.allSettled(validationPromises);
+      } finally {
+        request.signal.removeEventListener('abort', abort);
+        if (!stop.signal.aborted) controller.close();
+      }
     },
-
-    cancel() {
-      streamClosed = true;
-      console.log('Client disconnected, cancelling validation stream');
-    },
+    cancel: abort,
   });
-
-  // 返回流式响应
   return new Response(stream, {
     headers: {
       'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      'Connection': 'keep-alive',
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET',
-      'Access-Control-Allow-Headers': 'Content-Type',
+      'Cache-Control': 'private, no-store',
     },
   });
 }

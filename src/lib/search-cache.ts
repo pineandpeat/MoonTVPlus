@@ -1,12 +1,9 @@
 import { SearchResult } from '@/lib/types';
 
-// 缓存状态类型
-export type CachedPageStatus = 'ok' | 'timeout' | 'forbidden';
-
 // 缓存条目接口
 export interface CachedPageEntry {
   expiresAt: number;
-  status: CachedPageStatus;
+  scope: string;
   data: SearchResult[];
   pageCount?: number; // 仅第一页可选存储
 }
@@ -49,6 +46,10 @@ export function getCachedSearchPage(
   return entry;
 }
 
+export function clearCachedSearchPage(sourceKey: string, query: string, page: number) {
+  SEARCH_CACHE.delete(makeSearchCacheKey(sourceKey, query, page));
+}
+
 /**
  * 设置缓存的搜索页面数据
  */
@@ -56,7 +57,7 @@ export function setCachedSearchPage(
   sourceKey: string,
   query: string,
   page: number,
-  status: CachedPageStatus,
+  scope: string,
   data: SearchResult[],
   pageCount?: number
 ): void {
@@ -72,7 +73,7 @@ export function setCachedSearchPage(
   const key = makeSearchCacheKey(sourceKey, query, page);
   SEARCH_CACHE.set(key, {
     expiresAt: now + SEARCH_CACHE_TTL_MS,
-    status,
+    scope,
     data,
     pageCount,
   });

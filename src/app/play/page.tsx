@@ -67,6 +67,13 @@ import {
 } from '@/lib/db.client';
 import { getDoubanDetail } from '@/lib/douban.client';
 import { isEpisodeHiddenByFilter, normalizeEpisodeFilterConfig } from '@/lib/episode-filter';
+import {
+  isFreshSearch,
+  playbackTier,
+  rankByRecentPlayback,
+  rememberProbes,
+  runQuickProbes,
+} from '@/lib/playback-priority';
 import { appendSpecialSourceParam, isSpecialSourceContext } from '@/lib/special-source.client';
 import {
   buildEpisodeProgressContentKey,
@@ -2478,6 +2485,9 @@ function PlayPageClient() {
     return 'balanced';
   });
 
+  const quickProbeRef = useRef<AbortController | null>(null);
+  useEffect(() => () => quickProbeRef.current?.abort(), []);
+
   // 保存优选时的测速结果，避免EpisodeSelector重复测速
   const [precomputedVideoInfo, setPrecomputedVideoInfo] = useState<
     Map<string, SourceVideoInfo>
@@ -3376,11 +3386,10 @@ function PlayPageClient() {
     };
     type MaybeSourceTestResult = SourceTestResult | null;
 
-    const sortedByWeight = [...sources].sort((a, b) => {
-      const weightA = a.weight ?? 0;
-      const weightB = b.weight ?? 0;
-      return weightB - weightA;
-    });
+    const quickSelection = !allCurrentSourceLines && preferStrategy === 'fast';
+    const sortedByWeight = quickSelection
+      ? rankByRecentPlayback(sources)
+      : sources.slice().sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0));
 
     /**
      * tvbox 源的线路只有 /api/detail 才知道，而搜索结果里 episodes 一律为空。
@@ -3493,10 +3502,21 @@ function PlayPageClient() {
       });
       setPrecomputedVideoInfo(newVideoInfoMap);
 
-      const successfulResults = completedResults.filter(
+      if (!allCurrentSourceLines && newVideoInfoMap.size) {
+        rememberProbes(completedResults.filter(
+          (r): r is SourceTestResult => !!r && !isTVBoxBridgeSource(r.source.source)
+        ));
+      }
+
+      const playable = completedResults.filter(
         (result): result is SourceTestResult =>
           !!result && !result.testResult.hasError && !result.testResult.unsupported
       );
+      // 优先选择实测下载速度足以覆盖视频码率的线路，再按原有偏好评分。
+      const smooth = quickSelection && preferMode !== 'resolution'
+        ? playable.filter((r) => playbackTier(r.testResult) === 'smooth')
+        : [];
+      const successfulResults = smooth.length ? smooth : playable;
       const logSummary = (scores = new Map<string, number>()) => {
         if (!logLines) return;
         const resultsByKey = new Map(
@@ -3509,7 +3529,7 @@ function PlayPageClient() {
         logLinePreference('结果汇总', {
           参与数量: testEntries.length,
           完成数量: resultsByKey.size,
-          成功数量: successfulResults.length,
+          成功数量: playable.length,
         });
         const rows = testEntries.map(({ source, line }) => {
           const key = buildSourceTestKey(source.source, source.id, line);
@@ -3751,7 +3771,9 @@ function PlayPageClient() {
               : '媒体直连',
           页面协议: window.location.protocol,
         });
-        const testResult = await getVideoResolutionFromM3u8(episodeUrl, mediaTimeoutMs, signal);
+        const testResult = await getVideoResolutionFromM3u8(
+          episodeUrl, mediaTimeoutMs, signal, quickSelection
+        );
         logLinePreference('媒体测速完成', {
           ...testContext,
           测速耗时ms: Math.round(performance.now() - mediaStartedAt),
@@ -3809,88 +3831,21 @@ function PlayPageClient() {
       return results;
     };
 
-    if (
-      allCurrentSourceLines ||
-      preferStrategy === 'full' ||
-      sortedByWeight.length < 5
-    ) {
-      const allResults = await runAllWithSameConcurrency();
-      return finalizeSelection(allResults);
+    if (!quickSelection) {
+      return finalizeSelection(await runAllWithSameConcurrency());
     }
 
-    // 快测只覆盖权重最高的 5 个源；tvbox 源的线路跟随所属源一起进入优先集合
-    const topPrioritySources = new Set(
-      sortedByWeight.slice(0, 5).map((source) => `${source.source}-${source.id}`)
+    quickProbeRef.current?.abort();
+    const controller = new AbortController();
+    quickProbeRef.current = controller;
+    const quickResults = await runQuickProbes(
+      testEntries,
+      testSingleSource,
+      (result) => !!result && playbackTier(result.testResult) === 'smooth',
+      controller.signal
     );
-    const topPriorityKeys = new Set(
-      testEntries
-        .filter((entry) =>
-          topPrioritySources.has(`${entry.source.source}-${entry.source.id}`)
-        )
-        .map((entry) =>
-          buildSourceTestKey(entry.source.source, entry.source.id, entry.line)
-        )
-    );
-    const topPriorityTotal = topPriorityKeys.size;
-
-    const quickResults = await new Promise<MaybeSourceTestResult[]>((resolve) => {
-      const results: Array<MaybeSourceTestResult | undefined> = new Array(testEntries.length);
-      let nextIndex = 0;
-      let activeCount = 0;
-      let completedCount = 0;
-      let topCompletedCount = 0;
-      let topSuccessCount = 0;
-      let settled = false;
-
-      const maybeResolve = () => {
-        if (settled) return;
-
-        if (topCompletedCount === topPriorityTotal && topSuccessCount > 0) {
-          settled = true;
-          resolve(
-            results.filter((result) => result !== undefined) as MaybeSourceTestResult[]
-          );
-          return;
-        }
-
-        if (completedCount === testEntries.length) {
-          settled = true;
-          resolve(results as MaybeSourceTestResult[]);
-          return;
-        }
-
-        while (!settled && activeCount < maxConcurrency && nextIndex < testEntries.length) {
-          const currentIndex = nextIndex++;
-          const entry = testEntries[currentIndex];
-          const sourceKey = buildSourceTestKey(
-            entry.source.source,
-            entry.source.id,
-            entry.line
-          );
-          activeCount += 1;
-
-          testSingleSource(entry)
-            .then((result) => {
-              results[currentIndex] = result;
-              completedCount += 1;
-
-              if (topPriorityKeys.has(sourceKey)) {
-                topCompletedCount += 1;
-                if (result && !result.testResult.hasError && !result.testResult.unsupported) {
-                  topSuccessCount += 1;
-                }
-              }
-            })
-            .finally(() => {
-              activeCount -= 1;
-              maybeResolve();
-            });
-        }
-      };
-
-      maybeResolve();
-    });
-
+    if (controller.signal.aborted) return sortedByWeight[0];
+    quickProbeRef.current = null;
     return finalizeSelection(quickResults);
   };
 
@@ -4225,7 +4180,7 @@ function PlayPageClient() {
   const refreshXiaoyaUrl = async (
     preferredHls?: any,
     preferredVideo?: HTMLVideoElement,
-    isScheduled: boolean = false
+    isScheduled = false
   ) => {
     // 防抖：距离上次刷新不足3秒则不刷新
     const now = Date.now();
@@ -5840,6 +5795,7 @@ function PlayPageClient() {
 
         const parsed = JSON.parse(cached) as SearchCachePayload;
         if (
+          isFreshSearch(parsed?.updatedAt) &&
           (parsed?.status === 'complete' || parsed?.status === 'partial') &&
           Array.isArray(parsed.results)
         ) {
@@ -10926,7 +10882,7 @@ function PlayPageClient() {
               try {
                 const playPromise = fallbackVideo.play();
                 if (playPromise && typeof playPromise.catch === 'function') {
-                  playPromise.catch(() => {});
+                  playPromise.catch(() => undefined);
                 }
               } catch {
                 // ignore

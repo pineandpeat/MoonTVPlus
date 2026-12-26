@@ -4,7 +4,8 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getAvailableApiSites, getConfig } from '@/lib/config';
-import { searchFromApi } from '@/lib/downstream';
+import { searchCms } from '@/lib/search-cms';
+import { createSourceHealth } from '@/lib/source-health';
 import { hasFeaturePermission } from '@/lib/permissions';
 import { yellowWords } from '@/lib/yellow';
 import { getProxyToken } from '@/lib/emby-token';
@@ -48,9 +49,10 @@ export async function GET(request: NextRequest) {
   const apiSites = privateOnly
     ? []
     : await getAvailableApiSites(authInfo.username, specialOnly);
-  const [hasOpenListPermission, hasEmbyPermission] = await Promise.all([
+  const [hasOpenListPermission, hasEmbyPermission, health] = await Promise.all([
     hasFeaturePermission(authInfo.username, 'private_library'),
     hasFeaturePermission(authInfo.username, 'emby'),
+    createSourceHealth(apiSites),
   ]);
   // 特殊源入口（/under）只搜影视源：私人影库（OpenList/Emby）不参与搜索。
   // 否则 0 个特殊源时也会去搜私人影库，既串味又要白等 20s 超时。
@@ -64,7 +66,7 @@ export async function GET(request: NextRequest) {
   });
 
   // 按权重降序排序 apiSites
-  const sortedApiSites = [...apiSites].sort((a, b) => {
+  const sortedApiSites = health.active.slice().sort((a, b) => {
     const weightA = weightMap.get(a.key) ?? 0;
     const weightB = weightMap.get(b.key) ?? 0;
     return weightB - weightA;
@@ -148,6 +150,7 @@ export async function GET(request: NextRequest) {
         type: 'start',
         query,
         totalSources: totalSourceCount,
+        coolingSources: apiSites.length - sortedApiSites.length,
         timestamp: Date.now()
       })}\n\n`;
 
@@ -159,8 +162,9 @@ export async function GET(request: NextRequest) {
       let completedSources = 0;
       const allResults: any[] = [];
 
+      let savingHealth = sortedApiSites.length > 0;
       const maybeComplete = () => {
-        if (completedSources !== totalSourceCount || streamClosed) return;
+        if (savingHealth || completedSources !== totalSourceCount || streamClosed) return;
         const completeEvent = `data: ${JSON.stringify({
           type: 'complete',
           totalResults: allResults.length,
@@ -385,102 +389,40 @@ export async function GET(request: NextRequest) {
           });
       }
 
-      // 为每个源创建搜索 Promise
+      // 每个可用 CMS 只发一个终态事件。先流式返回结果，再一次性写入健康记录。
       const searchPromises = sortedApiSites.map(async (site) => {
-        try {
-          // 添加超时控制
-          const searchPromise = Promise.race([
-            searchFromApi(site, query),
-            new Promise((_, reject) =>
-              setTimeout(() => reject(new Error(`${site.name} timeout`)), 20000)
-            ),
-          ]);
-
-          const results = await searchPromise as any[];
-
-          // 添加安全检查，确保结果是数组
-          const safeResults = Array.isArray(results) ? results : [];
-
-          // 过滤黄色内容
-          let filteredResults = safeResults;
-          if (!config.SiteConfig.DisableYellowFilter) {
-            filteredResults = safeResults.filter((result) => {
-              const typeName = result.type_name || '';
-              return !yellowWords.some((word: string) => typeName.includes(word));
-            });
-          }
-
-          filteredResults = filteredResults.map((result) => ({
-            ...result,
-            weight: result.weight ?? (weightMap.get(result.source) ?? 0),
-          }));
-
-          // 发送该源的搜索结果
-          completedSources++;
-
-          if (!streamClosed) {
-            const sourceEvent = `data: ${JSON.stringify({
-              type: 'source_result',
-              source: site.key,
-              sourceName: site.name,
-              results: filteredResults,
-              timestamp: Date.now()
-            })}\n\n`;
-
-            if (!safeEnqueue(encoder.encode(sourceEvent))) {
-              streamClosed = true;
-              return; // 连接已关闭，停止处理
-            }
-          }
-
-          if (filteredResults.length > 0) {
-            allResults.push(...filteredResults);
-          }
-
-        } catch (error) {
-          console.warn(`搜索失败 ${site.name}:`, error);
-
-          // 发送源错误事件
-          completedSources++;
-
-          if (!streamClosed) {
-            const errorEvent = `data: ${JSON.stringify({
-              type: 'source_error',
-              source: site.key,
-              sourceName: site.name,
-              error: error instanceof Error ? error.message : '搜索失败',
-              timestamp: Date.now()
-            })}\n\n`;
-
-            if (!safeEnqueue(encoder.encode(errorEvent))) {
-              streamClosed = true;
-              return; // 连接已关闭，停止处理
-            }
-          }
+        const { results, failed } = await searchCms(
+          site, query, config.SiteConfig.SearchDownstreamMaxPage, health, request.signal
+        );
+        const visible = config.SiteConfig.DisableYellowFilter
+          ? results
+          : results.filter((r) => !yellowWords.some((word: string) =>
+              (r.type_name || '').includes(word)
+            ));
+        const filteredResults = visible.map((result) => ({
+          ...result,
+          weight: result.weight ?? weightMap.get(result.source) ?? 0,
+        }));
+        completedSources++;
+        if (streamClosed) return;
+        const event = {
+          source: site.key,
+          sourceName: site.name,
+          timestamp: Date.now(),
+          ...(failed
+            ? { type: 'source_error', error: '片源暂时无法响应' }
+            : { type: 'source_result', results: filteredResults }),
+        };
+        if (!safeEnqueue(encoder.encode('data: ' + JSON.stringify(event) + '\n\n'))) {
+          streamClosed = true;
+          return;
         }
-
-        // 检查是否所有源都已完成
-        if (completedSources === totalSourceCount) {
-          if (!streamClosed) {
-            // 发送最终完成事件
-            const completeEvent = `data: ${JSON.stringify({
-              type: 'complete',
-              totalResults: allResults.length,
-              completedSources,
-              timestamp: Date.now()
-            })}\n\n`;
-
-            if (safeEnqueue(encoder.encode(completeEvent))) {
-              // 只有在成功发送完成事件后才关闭流
-              streamClosed = true;
-              try {
-                controller.close();
-              } catch (error) {
-                console.warn('Failed to close controller:', error);
-              }
-            }
-          }
-        }
+        allResults.push(...filteredResults);
+      });
+      const finishCms = Promise.allSettled(searchPromises).then(async () => {
+        if (!streamClosed && !request.signal.aborted) await health.commit();
+        savingHealth = false;
+        maybeComplete();
       });
 
       const scriptPromises = enabledScripts.map(async (script) => {
@@ -573,25 +515,7 @@ export async function GET(request: NextRequest) {
           }
         }
 
-        if (completedSources === totalSourceCount) {
-          if (!streamClosed) {
-            const completeEvent = `data: ${JSON.stringify({
-              type: 'complete',
-              totalResults: allResults.length,
-              completedSources,
-              timestamp: Date.now()
-            })}\n\n`;
-
-            if (safeEnqueue(encoder.encode(completeEvent))) {
-              streamClosed = true;
-              try {
-                controller.close();
-              } catch (error) {
-                console.warn('Failed to close controller:', error);
-              }
-            }
-          }
-        }
+        maybeComplete();
       });
 
       const bridgePromises =
@@ -647,22 +571,7 @@ export async function GET(request: NextRequest) {
                     allResults.push(...filteredResults);
                   }
 
-                  if (completedSources === totalSourceCount && !streamClosed) {
-                    const completeEvent = `data: ${JSON.stringify({
-                      type: 'complete',
-                      totalResults: allResults.length,
-                      completedSources,
-                      timestamp: Date.now(),
-                    })}\n\n`;
-                    if (safeEnqueue(encoder.encode(completeEvent))) {
-                      streamClosed = true;
-                      try {
-                        controller.close();
-                      } catch (error) {
-                        console.warn('Failed to close controller:', error);
-                      }
-                    }
-                  }
+                  maybeComplete();
                 },
               }),
             ]
@@ -670,7 +579,7 @@ export async function GET(request: NextRequest) {
 
       // 等待所有搜索完成
       await Promise.allSettled([
-        ...searchPromises,
+        finishCms,
         ...scriptPromises,
         ...bridgePromises,
       ]);
@@ -687,7 +596,7 @@ export async function GET(request: NextRequest) {
   return new Response(stream, {
     headers: {
       'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
+      'Cache-Control': 'private, no-store',
       'Connection': 'keep-alive',
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET',

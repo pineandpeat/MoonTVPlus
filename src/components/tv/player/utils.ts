@@ -1,3 +1,4 @@
+import { isFreshSearch } from '@/lib/playback-priority';
 import {
   getTVSearchYear,
   inferTVSearchType,
@@ -91,6 +92,7 @@ function getCachedSearchResults(query?: string | null) {
     if (!cached) return null;
     const parsed = JSON.parse(cached) as SearchCachePayload;
     if (
+      isFreshSearch(parsed?.updatedAt) &&
       Array.isArray(parsed.results) &&
       (parsed.results.length > 0 || parsed.status === 'complete')
     )

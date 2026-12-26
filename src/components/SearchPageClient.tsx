@@ -39,6 +39,7 @@ import {
   isSpecialSourceContext,
   SPECIAL_SOURCE_PATH,
 } from '@/lib/special-source.client';
+import { isFreshSearch } from '@/lib/playback-priority';
 import { processImageUrl } from '@/lib/utils';
 
 import AcgSearch from '@/components/AcgSearch';
@@ -166,7 +167,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
       if (!cached) return null;
 
       const parsed = JSON.parse(cached) as SearchCachePayload;
-      if (parsed?.status === 'complete' && Array.isArray(parsed.results)) {
+      if (parsed?.status === 'complete' && isFreshSearch(parsed.updatedAt) && Array.isArray(parsed.results)) {
         return parsed.results;
       }
     } catch (error) {

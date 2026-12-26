@@ -96,6 +96,7 @@ import CorrectDialog from '@/components/CorrectDialog';
 import DataMigration from '@/components/DataMigration';
 import OpenListPathInput from '@/components/OpenListPathInput';
 import PageLayout from '@/components/PageLayout';
+import SourceHealthPanel from '@/components/SourceHealthPanel';
 import TVBoxBridgeAdminComponent from '@/components/TVBoxBridgeAdminComponent';
 
 // 统一按钮样式系统
@@ -7140,7 +7141,7 @@ const VideoSourceConfig = ({
     }>
   >([]);
 
-  // 一键批量操作的目标源：已禁用的、检测为无效的、检测为无法搜索的
+  // 一键批量操作的目标源：已禁用的、检测为无效的、本次未命中的
   const disabledSourceKeys = useMemo(
     () => sources.filter((s) => s.disabled).map((s) => s.key),
     [sources]
@@ -7578,7 +7579,7 @@ const VideoSourceConfig = ({
 
       // CMS 有效性检测不走桥接接口。
       const initialResults = sources
-        .filter((source) => !isTVBoxBridgeSource(source.key))
+        .filter((source) => !source.disabled && !isTVBoxBridgeSource(source.key))
         .map((source) => ({
           key: source.key,
           name: source.name,
@@ -7624,7 +7625,7 @@ const VideoSourceConfig = ({
                               data.status === 'valid'
                                 ? '搜索正常'
                                 : data.status === 'no_results'
-                                ? '无法搜索到结果'
+                                ? '响应正常，本次没有匹配结果'
                                 : '连接失败',
                             resultCount: data.status === 'valid' ? 1 : 0,
                           }
@@ -7643,7 +7644,7 @@ const VideoSourceConfig = ({
                           data.status === 'valid'
                             ? '搜索正常'
                             : data.status === 'no_results'
-                            ? '无法搜索到结果'
+                            ? '响应正常，本次没有匹配结果'
                             : '连接失败',
                         resultCount: data.status === 'valid' ? 1 : 0,
                       },
@@ -7724,7 +7725,7 @@ const VideoSourceConfig = ({
         };
       case 'no_results':
         return {
-          text: '无法搜索',
+          text: '本次未命中',
           className:
             'bg-yellow-100 dark:bg-yellow-900/20 text-yellow-800 dark:text-yellow-300',
           icon: '⚠',
@@ -7732,7 +7733,7 @@ const VideoSourceConfig = ({
         };
       case 'invalid':
         return {
-          text: '无效',
+          text: '本次失败',
           className:
             'bg-red-100 dark:bg-red-900/20 text-red-800 dark:text-red-300',
           icon: '✗',
@@ -8160,7 +8161,9 @@ const VideoSourceConfig = ({
     setConfirmModal({
       isOpen: true,
       title: '确认操作',
-      message: `确定要${actionName}吗？共 ${keys.length} 个视频源。`,
+      message: keys === noResultSourceKeys
+        ? '这批源已正常响应，只是没有匹配这个关键词。确认仍要手动禁用全部 ' + keys.length + ' 个源吗？禁用后不会自动恢复。'
+        : `确定要${actionName}吗？共 ${keys.length} 个视频源。`,
       onConfirm: async () => {
         try {
           await withLoading(`batchSource_${action}`, () =>
@@ -8196,6 +8199,10 @@ const VideoSourceConfig = ({
 
   return (
     <div className='space-y-6'>
+      <SourceHealthPanel
+        checking={isValidating}
+        enabledCount={sources.filter((s) => !s.disabled && !isTVBoxBridgeSource(s.key)).length}
+      />
       {/* 添加视频源表单 */}
       <div className='flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4'>
         <h4 className='shrink-0 whitespace-nowrap text-sm font-medium text-gray-700 dark:text-gray-300'>
@@ -8358,8 +8365,8 @@ const VideoSourceConfig = ({
                     handleQuickBatch(
                       'batch_disable',
                       noResultSourceKeys,
-                      '禁用无法搜索源',
-                      '当前没有检测为无法搜索的视频源，请先执行「有效性检测」'
+                      '禁用本次未命中源',
+                      '当前没有未命中的视频源，请先执行「有效性检测」'
                     )
                   }
                   disabled={
@@ -8372,7 +8379,7 @@ const VideoSourceConfig = ({
                   } flex shrink-0 items-center gap-1.5 whitespace-nowrap`}
                   title='禁用有效性检测中能连通但搜不到结果的视频源'
                 >
-                  <span>禁用无法搜索源</span>
+                  <span>禁用本次未命中源</span>
                   {noResultSourceKeys.length > 0 && (
                     <span className='rounded-full bg-white/20 px-1.5 py-0.5 text-[10px] font-semibold'>
                       {noResultSourceKeys.length}
@@ -8889,7 +8896,7 @@ const VideoSourceConfig = ({
                 视频源有效性检测
               </h3>
               <p className='text-sm text-gray-600 dark:text-gray-400 mb-4'>
-                请输入检测用的搜索关键词
+                输入片名复测所有已启用的视频源，包括暂避中的源。没有匹配结果也算响应正常。
               </p>
               <div className='space-y-4'>
                 <input

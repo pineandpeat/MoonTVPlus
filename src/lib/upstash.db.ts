@@ -71,7 +71,7 @@ export class UpstashRedisStorage extends BaseRedisStorage {
 }
 
 // 单例 Upstash Redis 客户端
-function getUpstashRedisClient(): Redis {
+export function getUpstashRedisClient(): Redis {
   const globalKey = Symbol.for('__MOONTV_UPSTASH_REDIS_CLIENT__');
   let client: Redis | undefined = (global as any)[globalKey];
 

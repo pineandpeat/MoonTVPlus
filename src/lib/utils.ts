@@ -712,7 +712,8 @@ export class SpeedTestError extends Error {
 export async function getVideoResolutionFromM3u8(
   m3u8Url: string,
   timeoutMs = 6000,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  quickProbe = false
 ): Promise<{
   quality: string; // 如720p、1080p等
   loadSpeed: string; // 自动转换为KB/s或MB/s
@@ -750,6 +751,8 @@ export async function getVideoResolutionFromM3u8(
 
       // 绕过浏览器缓存，不改写分片 URL，避免破坏 TVBox / 网盘地址的签名。
       const hls = new Hls({
+        // 快速优选只需要短样本，不为每条候选线路预缓冲整段视频。
+        ...(quickProbe ? { maxBufferLength: 4, maxMaxBufferLength: 6, maxBufferSize: 512 * 1024 } : {}),
         loader: FetchLoader,
         fetchSetup: (context, initParams) =>
           new Request(context.url, { ...initParams, cache: 'no-store' }),

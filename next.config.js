@@ -291,6 +291,21 @@ const createNextConfig = (phase) => {
     register: true,
     skipWaiting: true,
     importScripts: ['/push-sw.js'],
+    // 健康状态依赖实时权限和暂避期限，不能回退到旧的搜索结果或事件流。
+    runtimeCaching: [
+      {
+        urlPattern: ({ sameOrigin, url }) =>
+          sameOrigin && (
+            url.pathname === '/api/search' ||
+            url.pathname.startsWith('/api/search/') ||
+            url.pathname === '/api/admin/source/health' ||
+            url.pathname === '/api/admin/source/validate'
+          ),
+        handler: 'NetworkOnly',
+        method: 'GET',
+      },
+      ...require('next-pwa/cache'),
+    ],
     publicExcludes: ['!noprecache/**/*', '!scripts/bangumi-proxy.worker.js'],
   });
 
