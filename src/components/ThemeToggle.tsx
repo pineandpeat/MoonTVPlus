@@ -14,15 +14,18 @@ export function ThemeToggle() {
 
   const setThemeColor = (theme?: string) => {
     if (document.documentElement.classList.contains('player-immersive')) return;
-    const meta = document.querySelector('meta[name="theme-color"]');
+    const edge = document.querySelector('.app-top-edge');
+    const themeColor = theme === 'dark' ? '#0c111c' : '#f9fbfe';
+    const color = edge && edge.getClientRects().length
+      ? getComputedStyle(edge).backgroundColor
+      : themeColor;
+    let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (!meta) {
-      const meta = document.createElement('meta');
+      meta = document.createElement('meta');
       meta.name = 'theme-color';
-      meta.content = theme === 'dark' ? '#0c111c' : '#f9fbfe';
       document.head.appendChild(meta);
-    } else {
-      meta.setAttribute('content', theme === 'dark' ? '#0c111c' : '#f9fbfe');
     }
+    meta.content = color;
   };
 
   useEffect(() => {
@@ -31,9 +34,12 @@ export function ThemeToggle() {
 
   // 监听主题变化和路由变化，确保主题色始终同步
   useEffect(() => {
-    if (mounted) {
-      setThemeColor(resolvedTheme);
-    }
+    if (!mounted) return;
+    const syncColor = () => setThemeColor(resolvedTheme);
+    syncColor();
+    const wide = window.matchMedia('(min-width: 768px)');
+    wide.addEventListener?.('change', syncColor);
+    return () => wide.removeEventListener?.('change', syncColor);
   }, [mounted, resolvedTheme, pathname]);
 
   if (!mounted) {
