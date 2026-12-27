@@ -719,6 +719,9 @@ export async function getVideoResolutionFromM3u8(
   loadSpeed: string; // 自动转换为KB/s或MB/s
   pingTime: number; // 网络延迟（毫秒）
   bitrate: string; // 视频码率（如 "2.5 Mbps"）
+  startupMs?: number;
+  bufferRatio?: number;
+  slowestRatio?: number;
 }> {
   try {
     const { default: Hls, FetchLoader } = await import('hls.js');
@@ -728,26 +731,12 @@ export async function getVideoResolutionFromM3u8(
     return new Promise((resolve, reject) => {
       const video = document.createElement('video');
       video.muted = true;
-      video.preload = 'metadata';
+      video.preload = quickProbe ? 'auto' : 'metadata';
+      video.playsInline = true;
 
       // 测量网络延迟（ping时间） - 使用m3u8 URL而不是ts文件
       const pingStart = performance.now();
       let pingTime = 0;
-      const pingController = new AbortController();
-
-      // 测量ping时间（使用m3u8 URL）
-      fetch(m3u8Url, {
-        method: 'HEAD',
-        mode: 'no-cors',
-        cache: 'no-store',
-        signal: pingController.signal,
-      })
-        .then(() => {
-          pingTime = performance.now() - pingStart;
-        })
-        .catch(() => {
-          pingTime = performance.now() - pingStart; // 记录到失败为止的时间
-        });
 
       // 绕过浏览器缓存，不改写分片 URL，避免破坏 TVBox / 网盘地址的签名。
       const hls = new Hls({
@@ -759,6 +748,16 @@ export async function getVideoResolutionFromM3u8(
       });
 
       let actualLoadSpeed = '未知';
+      let startupMs: number | undefined;
+      let sampledDuration = 0;
+      let sampleCount = 0;
+      let timedBytes = 0;
+      let timedLoadMs = 0;
+      let slowestRatio = Infinity;
+      // 实际清单请求已经提供延迟，无需每个候选再抢一次 HEAD 连接。
+      hls.on(Hls.Events.MANIFEST_LOADED, () => {
+        pingTime = performance.now() - pingStart;
+      });
       let hasSpeedCalculated = false;
       let hasMetadataLoaded = false;
       let estimatedBitrate = 0; // 估算的码率（bps）
@@ -769,7 +768,7 @@ export async function getVideoResolutionFromM3u8(
         clearTimeout(timeout);
         clearTimeout(samplingTimeout);
         signal?.removeEventListener('abort', onAbort);
-        pingController.abort();
+        video.onloadeddata = video.onloadedmetadata = video.onerror = null;
         hls.destroy();
         video.remove();
       };
@@ -812,6 +811,13 @@ export async function getVideoResolutionFromM3u8(
           loadSpeed: actualLoadSpeed,
           pingTime: Math.round(pingTime),
           bitrate: bitrateStr,
+          ...(quickProbe && timedLoadMs > 0 && hasSpeedCalculated
+            ? {
+                startupMs,
+                bufferRatio: (sampledDuration * 1000) / timedLoadMs,
+                slowestRatio: Number.isFinite(slowestRatio) ? slowestRatio : undefined,
+              }
+            : {}),
         });
       };
 
@@ -847,7 +853,7 @@ export async function getVideoResolutionFromM3u8(
       // 检查是否可以相互满足要求
       const checkAndResolve = () => {
         if (
-          hasMetadataLoaded &&
+          hasMetadataLoaded && (!quickProbe || startupMs !== undefined) &&
           (hasSpeedCalculated || actualLoadSpeed !== '未知')
         ) {
           clearTimeout(timeout);
@@ -860,8 +866,9 @@ export async function getVideoResolutionFromM3u8(
         // 快线路可能在 1 秒内填满缓冲，之后不再下载分片。
         // 采样窗口按墙钟结束，速度仍按实际传输耗时计算，避免空等整个超时。
         if (
-          (!samplingWindowElapsed && sampledLoadTime < 1000) ||
-          sampledBytes < 256 * 1024 ||
+          (!samplingWindowElapsed && sampledLoadTime < 1000 &&
+            !(quickProbe && sampleCount >= 2 && sampledDuration >= 2)) ||
+          (sampledBytes < 256 * 1024 && !(quickProbe && sampledDuration >= 2)) ||
           sampledLoadTime <= 0
         )
           return;
@@ -891,9 +898,6 @@ export async function getVideoResolutionFromM3u8(
         if (size <= 0 || loadTime <= 0) return;
 
         const fragmentDuration = data.part?.duration || data.frag.duration;
-        if (fragmentDuration > 0) {
-          estimatedBitrate = Math.round((size * 8) / fragmentDuration);
-        }
 
         // 跨域无 Timing-Allow-Origin 时传输大小为 0，不能据此误判缓存。
         const fromCache = performance
@@ -909,13 +913,23 @@ export async function getVideoResolutionFromM3u8(
           });
         if (fromCache) return;
 
+        if (Number.isFinite(fragmentDuration) && fragmentDuration > 0) {
+          sampleCount++;
+          timedBytes += size;
+          timedLoadMs += loadTime;
+          sampledDuration += fragmentDuration;
+          estimatedBitrate = Math.round((timedBytes * 8) / sampledDuration);
+          if (fragmentDuration >= 0.5) {
+            slowestRatio = Math.min(slowestRatio, (fragmentDuration * 1000) / loadTime);
+          }
+        }
         sampledBytes += size;
         sampledLoadTime += loadTime;
         if (samplingTimeout === undefined) {
           samplingTimeout = setTimeout(() => {
             samplingWindowElapsed = true;
             updateSampledSpeed();
-          }, 1000);
+          }, quickProbe ? 400 : 1000);
         }
         updateSampledSpeed();
       });
@@ -967,6 +981,10 @@ export async function getVideoResolutionFromM3u8(
       });
 
       // 监听视频元数据加载完成
+      video.onloadeddata = () => {
+        startupMs = Math.round(performance.now() - pingStart);
+        checkAndResolve();
+      };
       video.onloadedmetadata = () => {
         hasMetadataLoaded = true;
         checkAndResolve(); // 尝试返回结果

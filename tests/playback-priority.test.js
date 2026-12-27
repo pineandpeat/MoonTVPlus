@@ -4,6 +4,7 @@ import {
   rememberProbes,
   runQuickProbes,
   playbackTier,
+  scoreQuickPlayback,
   isFreshSearch,
 } from '@/lib/playback-priority';
 
@@ -142,6 +143,31 @@ test('a search left open cannot keep a stale source list indefinitely', () => {
   expect(isFreshSearch(undefined)).toBe(false);
   expect(isFreshSearch(Date.now() + 60000)).toBe(false);
   expect(isFreshSearch(Date.now() - 10 * 60 * 1000)).toBe(false);
+});
+
+test('quick selection needs a decodable frame and sustainable transfers', () => {
+  const measured = { ...good, bufferRatio: 2, slowestRatio: 1.5 };
+  expect(playbackTier(measured)).toBe('unknown');
+  const ready = { ...measured, startupMs: 800 };
+  expect(playbackTier(ready)).toBe('smooth');
+  expect(playbackTier({ ...ready, bufferRatio: 1.1 })).toBe('slow');
+  expect(playbackTier({ ...ready, slowestRatio: 0.55 })).toBe('slow');
+  expect(playbackTier({ ...ready, hasError: true })).toBe('failed');
+  expect(scoreQuickPlayback(ready, 72)).toBeGreaterThan(
+    scoreQuickPlayback({ ...ready, startupMs: 4700 }, 95)
+  );
+  expect(scoreQuickPlayback(good, 72)).toBe(72);
+});
+
+test('a single hanging source does not postpone selection longer than eight seconds', async () => {
+  const result = runQuickProbes(
+    [good],
+    () => new Promise(() => undefined),
+    () => false
+  );
+  jest.advanceTimersByTime(8000);
+  await expect(result).resolves.toEqual([]);
+  expect(jest.getTimerCount()).toBe(0);
 });
 
 test('leaving the player cancels the whole batch before a stale callback can score a source', async () => {

@@ -73,6 +73,7 @@ import {
   rankByRecentPlayback,
   rememberProbes,
   runQuickProbes,
+  scoreQuickPlayback,
 } from '@/lib/playback-priority';
 import { appendSpecialSourceParam, isSpecialSourceContext } from '@/lib/special-source.client';
 import {
@@ -309,6 +310,16 @@ const VIDEO_LOAD_STEPS: LoadingStep[] = [
 function printLinePreferenceLog(event: string, data: Record<string, unknown>) {
   // 电视浏览器和部分日志面板会把额外的对象参数转成 [object Object]。
   console.log(`[线路优选] ${event} ${JSON.stringify(data)}`);
+}
+
+// 仅进入播放页时预加载。模块下载与取详情、读进度并行，加载失败时允许重试。
+function loadPlayerModules() {
+  return Promise.all([
+    import('artplayer'),
+    import('hls.js'),
+    import('artplayer-plugin-danmuku'),
+    import('@/lib/artplayer-plugin-auto-thumbnail'),
+  ]);
 }
 
 function PlayPageClient() {
@@ -3557,16 +3568,19 @@ function PlayPageClient() {
       const minPing = validPings.length > 0 ? Math.min(...validPings) : 50;
       const maxPing = validPings.length > 0 ? Math.max(...validPings) : 1000;
 
-      const resultsWithScore = successfulResults.map((result) => ({
-        ...result,
-        score: calculateSourceScore(
+      const resultsWithScore = successfulResults.map((result) => {
+        const weight = result.source.weight ?? 0;
+        const base = calculateSourceScore(
           result.testResult,
           maxSpeed,
           minPing,
-          maxPing,
-          result.source.weight ?? 0
-        ),
-      }));
+          maxPing
+        );
+        const score = quickSelection && preferMode !== 'resolution'
+          ? scoreQuickPlayback(result.testResult, base)
+          : base;
+        return { ...result, score: score + weight };
+      });
 
       resultsWithScore.sort((a, b) => b.score - a.score);
       logSummary(new Map(resultsWithScore.map((result) => [
@@ -3615,14 +3629,10 @@ function PlayPageClient() {
       const episodes = entry.line
         ? getTVBoxBridgeLines(entry.source).find((line) => line.name === entry.line)?.episodes
         : entry.source.episodes;
-      const index = allCurrentSourceLines
-        ? resolveEpisodeIndexForLine(
-            episodes?.length || 0,
-            currentEpisodeIndexRef.current
-          )
-        : episodes && episodes.length > 1
-          ? 1
-          : 0;
+      const index = resolveEpisodeIndexForLine(
+        episodes?.length || 0,
+        currentEpisodeIndexRef.current
+      );
       return episodes?.[index] || '';
     };
     // 快速线路优选边解析边测速，避免一条慢线路阻塞已解析完成的线路。
@@ -5878,6 +5888,9 @@ function PlayPageClient() {
     };
 
     const initAll = async () => {
+      void loadPlayerModules().catch(() => {
+        // 真正初始化时再试一次，由播放器统一显示错误。
+      });
       if (currentSource === 'directplay') {
         if (!currentId) {
           setError('缺少直链地址');
@@ -5939,9 +5952,7 @@ function PlayPageClient() {
 
         setLoadingStage('ready');
         setLoadingMessage('✨ 准备就绪，即将开始播放...');
-        setTimeout(() => {
-          setLoading(false);
-        }, 500);
+        setLoading(false);
         return;
       }
 
@@ -5959,6 +5970,7 @@ function PlayPageClient() {
       );
 
       // 如果已经有了source和id，优先通过单个详情接口快速获取
+      const recordsPromise = getAllPlayRecords().catch(() => null);
       let detailData: SearchResult | null = null;
       let sourcesInfo: SearchResult[] = [];
 
@@ -6232,7 +6244,7 @@ function PlayPageClient() {
           year: initialEpisodeProgressYear,
           searchType,
         });
-        const allRecords = await getAllPlayRecords();
+        const allRecords = (await recordsPromise) ?? (await getAllPlayRecords());
         const key = generateStorageKey(detailData.source, detailData.id);
         const record = allRecords[key];
 
@@ -6310,10 +6322,7 @@ function PlayPageClient() {
         });
       }
 
-      // 短暂延迟让用户看到完成状态
-      setTimeout(() => {
-        setLoading(false);
-      }, 1000);
+      setLoading(false);
     };
 
     initAll();
@@ -8131,16 +8140,17 @@ function PlayPageClient() {
     }
 
     // WebKit浏览器或首次创建：销毁之前的播放器实例并创建新的
+    let cancelled = false;
     // 异步初始化播放器
     const initPlayer = async () => {
       try {
         // 先清理旧播放器实例
         if (artPlayerRef.current) {
           await cleanupPlayer();
+          // iOS 替换旧实例时需要等待 DOM 清理，首次播放没有旧实例。
+          await new Promise(resolve => setTimeout(resolve, 100));
         }
-
-        // iOS需要等待DOM完全清理
-        await new Promise(resolve => setTimeout(resolve, 100));
+        if (cancelled || !artRef.current) return;
 
         // 双重检查：如果旧播放器仍然存在，再次清理
         if (artPlayerRef.current) {
@@ -8149,6 +8159,7 @@ function PlayPageClient() {
           await new Promise(resolve => setTimeout(resolve, 100));
         }
 
+        if (cancelled || !artRef.current) return;
         // 再次确保容器为空
         if (artRef.current) {
           artRef.current.innerHTML = '';
@@ -8162,12 +8173,9 @@ function PlayPageClient() {
         }
 
         // 动态导入播放器库
-        const [ArtplayerModule, HlsModule, DanmukuPlugin, AutoThumbnailPlugin] = await Promise.all([
-          import('artplayer'),
-          import('hls.js'),
-          import('artplayer-plugin-danmuku'),
-          import('@/lib/artplayer-plugin-auto-thumbnail'),
-        ]);
+        const [ArtplayerModule, HlsModule, DanmukuPlugin, AutoThumbnailPlugin] =
+          await loadPlayerModules();
+        if (cancelled || !artRef.current) return;
 
         const Artplayer = ArtplayerModule.default;
         const Hls = HlsModule.default;
@@ -10989,6 +10997,7 @@ function PlayPageClient() {
           );
         }
       } catch (err) {
+        if (cancelled) return;
         console.error('创建播放器失败:', err);
         setError('播放器初始化失败');
       }
@@ -10996,6 +11005,7 @@ function PlayPageClient() {
 
     // 调用异步初始化函数
     initPlayer();
+    return () => { cancelled = true; };
   }, [
     videoUrl,
     loading,

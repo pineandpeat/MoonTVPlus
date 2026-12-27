@@ -9,6 +9,11 @@ export interface SourceVideoInfo {
   loadSpeed: string;
   pingTime: number;
   bitrate: string;
+  /** 从开始请求播放清单到视频有首帧数据的时间。 */
+  startupMs?: number;
+  /** 下载的媒体时长 / 实际传输耗时，1 表示刚好能跟上播放。 */
+  bufferRatio?: number;
+  slowestRatio?: number;
   hasError?: boolean;
   errorType?: 'timeout' | 'unreachable';
   unsupported?: boolean;

@@ -16,6 +16,12 @@ export function isFreshSearch(updatedAt: number) {
 export function playbackTier(info: SourceVideoInfo): Tier {
   if (info.unsupported) return 'unknown';
   if (info.hasError) return 'failed';
+  if (info.bufferRatio != null && Number.isFinite(info.bufferRatio)) {
+    if (info.bufferRatio < 1.25 || (info.slowestRatio ?? Infinity) < 0.8)
+      return 'slow';
+    // 只下载了数据，还没有可解码的画面，不能提前结束其他候选的测速。
+    return info.startupMs != null ? 'smooth' : 'unknown';
+  }
   const speed = /^([\d.]+)\s*(KB|MB)\/s$/.exec(info.loadSpeed);
   if (!speed || !(Number(speed[1]) > 0)) return 'unknown';
   const kbps = Number(speed[1]) * (speed[2] === 'MB' ? 1024 : 1) * 8 * 1.024;
@@ -25,6 +31,14 @@ export function playbackTier(info: SourceVideoInfo): Tier {
     : 0;
   if (needed > 0) return kbps >= needed * 1.25 ? 'smooth' : 'slow';
   return kbps >= 4000 ? 'smooth' : 'unknown';
+}
+
+// 快速模式下先选能持续播放的源，带宽足够后降低极高峰值网速对评分的影响。
+export function scoreQuickPlayback(info: SourceVideoInfo, base: number) {
+  if (info.bufferRatio == null) return base;
+  const startup = Math.max(0, 1 - (info.startupMs ?? 6000) / 6000);
+  const margin = Math.min(1, (info.slowestRatio ?? info.bufferRatio) / 2);
+  return base * 0.45 + startup * 40 + margin * 15;
 }
 
 type Hint = { source: string; at: number; priority: number };
@@ -102,7 +116,7 @@ export function runQuickProbes<T, R>(
     let next = 0;
     let active = 0;
     let grace: ReturnType<typeof setTimeout> | undefined;
-    const deadline = setTimeout(finish, 12000);
+    const deadline = setTimeout(finish, 8000);
 
     function finish() {
       if (stop.signal.aborted) return;
