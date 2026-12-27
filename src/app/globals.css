@@ -284,23 +284,82 @@ div[data-media-provider] video {
     margin-right: env(safe-area-inset-right);
   }
 
-  /* 在状态栏下方保留空间，标题随页面滚动时不会压到时间、电池图标上。 */
-  html:not(.player-immersive) [data-touch-page]::before {
-    content: '';
-    position: fixed;
-    inset: 0 0 auto;
-    height: var(--safe-top);
-    pointer-events: none;
-    z-index: 40;
-    backdrop-filter: blur(18px);
-  }
-
   [data-touch-page] .play-content {
     padding-inline: 1.5rem;
   }
 
   .play-content > :first-child {
     padding-inline: 1.5rem 5rem;
+  }
+}
+
+/* 用户菜单挂在 body 上，横屏下保持末尾选项可达。 */
+.site-user-menu {
+  --panel-top: var(--menu-top, calc(3.5rem + var(--safe-top)));
+  top: var(--panel-top);
+  right: calc(1rem + env(safe-area-inset-right));
+  max-height: calc(100dvh - var(--panel-top) - env(safe-area-inset-bottom) - 0.5rem);
+}
+
+/* 主屏幕应用使用实色导航，避免网页和系统的毛玻璃叠加。 */
+@media (display-mode: standalone) and (any-pointer: coarse) {
+  html [data-touch-page] {
+    --nav-surface: #f9fbfe;
+    min-height: 100dvh;
+  }
+
+  .dark [data-touch-page] {
+    --nav-surface: #0c111c;
+  }
+
+  [data-touch-page] > header,
+  [data-touch-page] [data-sidebar] {
+    background: var(--nav-surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (display-mode: standalone) and (any-pointer: coarse) and (min-width: 768px) {
+  :root:has([data-touch-page]) {
+    /* 旧图标可能仍在半透明模式下，系统渐隐会超出上边距。新安装上边距为零时不留空行。 */
+    --nav-top: calc(var(--safe-top) + min(var(--safe-top), 24px));
+    --nav-height: 4rem;
+    --menu-top: calc(var(--nav-top) + var(--nav-height));
+  }
+
+  html [data-touch-page] {
+    padding-top: var(--nav-top);
+  }
+
+  [data-touch-page] [data-sidebar] {
+    padding-top: var(--nav-top);
+    z-index: 21;
+  }
+
+  /* 让首页海报在站名和操作按钮下方开始，滚动时也不透出海报。 */
+  [data-touch-page='/'] .page-actions {
+    position: fixed;
+    inset: 0 0 auto;
+    height: calc(var(--nav-top) + var(--nav-height));
+    padding: var(--nav-top) calc(1rem + env(safe-area-inset-right)) 0;
+    justify-content: flex-end;
+    background: var(--nav-surface);
+  }
+
+  [data-touch-page='/'] .page-main {
+    padding-top: var(--nav-height);
+  }
+
+  /* 播放页已有标题行，只需隔开旧图标的状态栏。 */
+  html:not(.player-immersive) [data-touch-page='/play']::before {
+    content: '';
+    position: fixed;
+    inset: 0 0 auto;
+    height: var(--nav-top);
+    background: var(--nav-surface);
+    pointer-events: none;
+    z-index: 40;
   }
 }
 

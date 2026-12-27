@@ -16,7 +16,7 @@ import {
 
 import { SPECIAL_SOURCE_PATH } from '@/lib/special-source.client';
 
-import { useSite } from './SiteProvider';
+import { SiteBrand } from './SiteBrand';
 import { useWatchRoomContextSafe } from './WatchRoomProvider';
 
 interface SidebarContextType {
@@ -31,14 +31,13 @@ export const useSidebar = () => useContext(SidebarContext);
 
 // 可替换为你自己的 logo 图片
 const Logo = () => {
-  const { siteName } = useSite();
   return (
     <Link
       href='/'
       className='flex items-center justify-center h-16 select-none hover:opacity-80 transition-opacity duration-200'
     >
-      <span className='text-2xl font-bold text-green-600 tracking-tight'>
-        {siteName}
+      <span className='flex text-2xl'>
+        <SiteBrand />
       </span>
     </Link>
   );
@@ -61,14 +60,20 @@ declare global {
   }
 }
 
-const Sidebar = ({ onToggle, activePath = '/' }: SidebarProps) => {
+const Sidebar = (props: SidebarProps) => {
   const pathname = usePathname();
+  if (pathname === '/watch-room/screen') return null;
+  return <SidebarContent {...props} pathname={pathname} />;
+};
+
+const SidebarContent = ({
+  onToggle,
+  activePath = '/',
+  pathname,
+}: SidebarProps & { pathname: string }) => {
   const searchParams = useSearchParams();
   const watchRoomContext = useWatchRoomContextSafe();
 
-  if (pathname === '/watch-room/screen') {
-    return null;
-  }
   // 若同一次 SPA 会话中已经读取过折叠状态，则直接复用，避免闪烁
   const [isCollapsed, setIsCollapsed] = useState<boolean>(() => {
     if (
@@ -252,12 +257,8 @@ const Sidebar = ({ onToggle, activePath = '/' }: SidebarProps) => {
       <div className='hidden md:flex'>
         <aside
           data-sidebar
-          className={`fixed top-0 left-0 h-screen bg-white/40 backdrop-blur-xl transition-all duration-300 border-r border-gray-200/50 z-10 shadow-lg dark:bg-gray-900/70 dark:border-gray-700/50 ${isCollapsed ? 'w-16' : 'w-64'
+          className={`fixed top-0 left-0 h-screen bg-white/40 backdrop-blur-[20px] transition-all duration-300 border-r border-gray-200/50 z-10 shadow-lg dark:bg-gray-900/70 dark:border-gray-700/50 ${isCollapsed ? 'w-16' : 'w-64'
             }`}
-          style={{
-            backdropFilter: 'blur(20px)',
-            WebkitBackdropFilter: 'blur(20px)',
-          }}
         >
           <div className='flex h-full flex-col'>
             {/* 顶部 Logo 区域 */}

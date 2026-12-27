@@ -9,7 +9,7 @@ import { Suspense, useEffect, useState } from 'react';
 import { CURRENT_VERSION } from '@/lib/version';
 import { checkForUpdates, UpdateStatus } from '@/lib/version_check';
 
-import { useSite } from '@/components/SiteProvider';
+import { SiteBrand } from '@/components/SiteBrand';
 import { ThemeToggle } from '@/components/ThemeToggle';
 
 // 版本显示组件
@@ -112,7 +112,6 @@ function LoginPageClient() {
   const [telegramLoginLoading, setTelegramLoginLoading] = useState(false);
   const [telegramLoginHint, setTelegramLoginHint] = useState<string | null>(null);
 
-  const { siteName } = useSite();
 
   // 处理URL中的error参数
   useEffect(() => {
@@ -346,12 +345,12 @@ function LoginPageClient() {
         backgroundRepeat: 'no-repeat'
       } : undefined}
     >
-      <div className='absolute top-4 right-4'>
+      <div className='absolute top-[calc(var(--safe-top)+1rem)] right-4'>
         <ThemeToggle />
       </div>
       <div className='relative z-10 w-full max-w-md rounded-3xl bg-gradient-to-b from-white/90 via-white/70 to-white/40 dark:from-zinc-900/90 dark:via-zinc-900/70 dark:to-zinc-900/40 shadow-2xl p-10 dark:border dark:border-zinc-800'>
-        <h1 className='text-green-600 tracking-tight text-center text-3xl font-extrabold mb-8 bg-clip-text drop-shadow-sm'>
-          {siteName}
+        <h1 className='flex justify-center text-3xl mb-8'>
+          <SiteBrand />
         </h1>
         <form onSubmit={handleSubmit} className='space-y-8'>
           {shouldAskUsername && (

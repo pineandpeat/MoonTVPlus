@@ -3,7 +3,7 @@
 import Link from 'next/link';
 
 import { BackButton } from './BackButton';
-import { useSite } from './SiteProvider';
+import { SiteBrand } from './SiteBrand';
 import { ThemeToggle } from './ThemeToggle';
 import { UpdateNotification } from './UpdateNotification';
 import { UserMenu } from './UserMenu';
@@ -13,7 +13,6 @@ interface MobileHeaderProps {
 }
 
 const MobileHeader = ({ showBackButton = false }: MobileHeaderProps) => {
-  const { siteName } = useSite();
   return (
     <header
       className='md:hidden fixed top-0 left-0 right-0 z-[999] w-full bg-white/70 backdrop-blur-xl border-b border-gray-200/50 shadow-sm dark:bg-gray-900/70 dark:border-gray-700/50'
@@ -56,9 +55,9 @@ const MobileHeader = ({ showBackButton = false }: MobileHeaderProps) => {
           <Link
             href='/'
             prefetch={false}
-            className='text-2xl font-bold text-green-600 tracking-tight hover:opacity-80 transition-opacity'
+            className='flex text-xl hover:opacity-80 transition-opacity'
           >
-            {siteName}
+            <SiteBrand />
           </Link>
         </div>
       </div>
