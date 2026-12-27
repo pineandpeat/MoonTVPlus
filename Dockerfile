@@ -59,6 +59,7 @@ ENV OFFLINE_DOWNLOAD_DIR=/data
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 # 从构建器中复制 scripts 目录
 COPY --from=builder --chown=nextjs:nodejs /app/scripts ./scripts
+COPY --from=builder --chown=nextjs:nodejs /app/src/lib/site-name.js ./src/lib/site-name.js
 # 从构建器中复制 migrations 目录
 COPY --from=builder --chown=nextjs:nodejs /app/migrations ./migrations
 # 从构建器中复制 start.js
